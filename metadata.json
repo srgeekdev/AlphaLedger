@@ -1,0 +1,6 @@
+{
+  "name": "Alpha Ledger",
+  "description": "Calculate stock average price when investing a fixed amount or target average with validation, dark mode, and dynamic results.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
