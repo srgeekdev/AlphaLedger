@@ -1,0 +1,107 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Global Safety Net Default-Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // Entity Validations
+    function isValidUserProfile(data, userId) {
+      return data.uid == userId
+        && (!('email' in data) || (data.email is string && data.email.size() <= 256))
+        && (!('createdAt' in data) || data.createdAt is timestamp || data.createdAt == request.time || (resource != null && data.createdAt == resource.data.createdAt))
+        && (!('fullName' in data) || (data.fullName is string && data.fullName.size() <= 128))
+        && (!('preferredCurrency' in data) || (data.preferredCurrency is string && data.preferredCurrency.size() <= 10))
+        && (!('riskTolerance' in data) || (data.riskTolerance is string && (data.riskTolerance == 'Conservative' || data.riskTolerance == 'Moderate' || data.riskTolerance == 'Aggressive')))
+        && (!('primaryTicker' in data) || (data.primaryTicker is string && data.primaryTicker.size() <= 32))
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidCalculatorInputs(data) {
+      return data.keys().size() <= 8
+        && (!('currentQuantity' in data) || data.currentQuantity is string && data.currentQuantity.size() <= 64)
+        && (!('currentAveragePrice' in data) || data.currentAveragePrice is string && data.currentAveragePrice.size() <= 64)
+        && (!('newBuyingPrice' in data) || data.newBuyingPrice is string && data.newBuyingPrice.size() <= 64)
+        && (!('amountToInvest' in data) || data.amountToInvest is string && data.amountToInvest.size() <= 64)
+        && (!('targetAveragePrice' in data) || data.targetAveragePrice is string && data.targetAveragePrice.size() <= 64)
+        && (!('ticker' in data) || data.ticker is string && data.ticker.size() <= 32)
+        && (!('name' in data) || data.name is string && data.name.size() <= 128)
+        && (!('updatedAt' in data) || data.updatedAt == request.time);
+    }
+
+    function isValidSandboxStock(data, userId) {
+      return data.keys().hasAll(['id', 'name', 'ticker', 'currentQuantity', 'currentAveragePrice', 'ownerId', 'createdAt', 'updatedAt'])
+        && data.keys().size() == 8
+        && data.id is string
+        && data.id.size() <= 128
+        && data.name is string
+        && data.name.size() <= 128
+        && data.ticker is string
+        && data.ticker.size() <= 32
+        && data.currentQuantity is string
+        && data.currentQuantity.size() <= 64
+        && data.currentAveragePrice is string
+        && data.currentAveragePrice.size() <= 64
+        && data.ownerId == userId
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    // Collections
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow create: if isOwner(userId)
+        && incoming().keys().hasAll(['uid', 'email', 'createdAt'])
+        && incoming().keys().size() == 3
+        && isValidUserProfile(incoming(), userId);
+      allow update: if isOwner(userId) 
+        && incoming().uid == existing().uid
+        && (!('createdAt' in incoming()) || !('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+        && isValidUserProfile(incoming(), userId);
+      allow delete: if false;
+
+      match /calculator/inputs {
+        allow get: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidCalculatorInputs(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /sandboxStocks/{stockId} {
+        allow get: if isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(stockId) && isValidSandboxStock(incoming(), userId);
+        allow update: if isOwner(userId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().keys().hasAll(['id', 'name', 'ticker', 'currentQuantity', 'currentAveragePrice', 'ownerId', 'createdAt', 'updatedAt'])
+          && incoming().keys().size() == 8;
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

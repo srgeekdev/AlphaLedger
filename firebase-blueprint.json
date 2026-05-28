@@ -1,0 +1,65 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User profile document keeping basic user information and configuration preferences",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "User unique identifier" },
+        "email": { "type": "string", "description": "User email address" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Timestamp when user was created" },
+        "fullName": { "type": "string", "description": "The user's real or registered identity name" },
+        "preferredCurrency": { "type": "string", "description": "Default visual currency tracker format" },
+        "riskTolerance": { "type": "string", "enum": ["Conservative", "Moderate", "Aggressive"], "description": "Determines simulated limits on investment tools" },
+        "primaryTicker": { "type": "string", "description": "Preferred default ticker symbol for simulation runs" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Timestamp when user profile was last updated" }
+      },
+      "required": ["uid", "email", "createdAt", "fullName", "preferredCurrency"]
+    },
+    "CalculatorInputs": {
+      "title": "CalculatorInputs",
+      "description": "Cached calculator inputs for the user",
+      "type": "object",
+      "properties": {
+        "currentQuantity": { "type": "string" },
+        "currentAveragePrice": { "type": "string" },
+        "newBuyingPrice": { "type": "string" },
+        "amountToInvest": { "type": "string" },
+        "targetAveragePrice": { "type": "string" },
+        "ticker": { "type": "string" },
+        "name": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "SandboxStock": {
+      "title": "SandboxStock",
+      "description": "A single stock in the sandbox portfolio",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "ticker": { "type": "string" },
+        "currentQuantity": { "type": "string" },
+        "currentAveragePrice": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ticker", "currentQuantity", "currentAveragePrice", "ownerId"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Profile for authenticated users"
+    },
+    "/users/{userId}/calculator/inputs": {
+      "schema": "CalculatorInputs",
+      "description": "Calculator inputs for the user"
+    },
+    "/users/{userId}/sandboxStocks/{stockId}": {
+      "schema": "SandboxStock",
+      "description": "Sandbox stock portfolio for a user"
+    }
+  }
+}
