@@ -142,7 +142,7 @@ export default function ResultContainer({
         <button
           onClick={() => setCalculationMode("practical")}
           className={`
-            flex-1 py-2.5 text-xs font-extrabold uppercase tracking-widest rounded-xl transition-all duration-300 outline-none cursor-pointer flex items-center justify-center gap-1.5
+            flex-1 py-2.5 text-xs font-extrabold uppercase rounded-xl transition-all duration-300 outline-none cursor-pointer flex items-center justify-center gap-1.5 px-2
             ${
               calculationMode === "practical"
                 ? "bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm border border-zinc-200/10 dark:border-zinc-700"
@@ -150,13 +150,14 @@ export default function ResultContainer({
             }
           `}
         >
-          <Receipt size={13} />
-          <span>Real-World (Whole Shares)</span>
+          <Receipt size={13} className="shrink-0" />
+          <span className="hidden sm:inline tracking-widest">Real-World (Whole Shares)</span>
+          <span className="sm:hidden text-[10px] tracking-wider">Whole Shares</span>
         </button>
         <button
           onClick={() => setCalculationMode("theoretical")}
           className={`
-            flex-1 py-2.5 text-xs font-extrabold uppercase tracking-widest rounded-xl transition-all duration-300 outline-none cursor-pointer flex items-center justify-center gap-1.5
+            flex-1 py-2.5 text-xs font-extrabold uppercase rounded-xl transition-all duration-300 outline-none cursor-pointer flex items-center justify-center gap-1.5 px-2
             ${
               calculationMode === "theoretical"
                 ? "bg-white dark:bg-zinc-800 text-emerald-600 dark:text-emerald-400 shadow-sm border border-zinc-200/10 dark:border-zinc-700"
@@ -164,8 +165,9 @@ export default function ResultContainer({
             }
           `}
         >
-          <Sparkles size={13} />
-          <span>Mathematical (Decimals)</span>
+          <Sparkles size={13} className="shrink-0" />
+          <span className="hidden sm:inline tracking-widest">Mathematical (Decimals)</span>
+          <span className="sm:hidden text-[10px] tracking-wider">Fractional Math</span>
         </button>
       </div>
 

@@ -18,6 +18,7 @@ interface StockInputProps {
   tooltip?: string;
   disabled?: boolean;
   onFocus?: () => void;
+  type?: "text" | "number";
 }
 
 export default function StockInput({
@@ -32,12 +33,17 @@ export default function StockInput({
   tooltip,
   disabled = false,
   onFocus,
+  type = "number",
 }: StockInputProps) {
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const rawVal = e.target.value;
-    // Allow digits, decimals, and leading dots
-    if (rawVal === "" || /^[0-9]*\.?[0-9]*$/.test(rawVal)) {
+    if (type === "text") {
       onChange(rawVal);
+    } else {
+      // Allow digits, decimals, and leading dots
+      if (rawVal === "" || /^[0-9]*\.?[0-9]*$/.test(rawVal)) {
+        onChange(rawVal);
+      }
     }
   };
 
@@ -57,14 +63,14 @@ export default function StockInput({
         )}
       </div>
       <div className="relative flex items-center group">
-        <div className="absolute left-3.5 text-zinc-400 dark:text-zinc-500 group-focus-within:text-emerald-500 transition-colors pointer-events-none">
+        <div className="absolute left-3.5 text-zinc-400 dark:text-zinc-505 group-focus-within:text-emerald-500 transition-colors pointer-events-none">
           <Icon size={16} strokeWidth={2.2} />
         </div>
         <input
           id={id}
-          type="text"
-          inputMode="decimal"
-          value={value}
+          type={type === "number" ? "text" : "text"}
+          inputMode={type === "number" ? "decimal" : "text"}
+          value={value ?? ""}
           onChange={handleInputChange}
           onFocus={onFocus}
           placeholder={placeholder}
@@ -73,7 +79,7 @@ export default function StockInput({
             w-full py-3 pl-10 pr-12 text-sm font-medium rounded-xl border transition-all duration-200 outline-none
             bg-white dark:bg-zinc-900/50 text-zinc-800 dark:text-zinc-100
             ${
-              value && parseFloat(value) <= 0
+              value && type === "number" && parseFloat(value) <= 0
                 ? "border-red-400 dark:border-red-600 focus:border-red-500 focus:ring-4 focus:ring-red-500/10"
                 : "border-zinc-200 dark:border-zinc-800 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/10 dark:focus:border-emerald-500 dark:focus:ring-emerald-500/5"
             }
@@ -82,7 +88,7 @@ export default function StockInput({
           `}
         />
         {(prefix || suffix) && (
-          <div className="absolute right-3.5 text-xs font-semibold text-zinc-400 dark:text-zinc-500 select-nonepointer-events-none">
+          <div className="absolute right-3.5 text-xs font-semibold text-zinc-400 dark:text-zinc-500 select-none pointer-events-none">
             {prefix || suffix}
           </div>
         )}

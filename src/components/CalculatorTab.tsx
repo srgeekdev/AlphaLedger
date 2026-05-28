@@ -5,8 +5,10 @@
 
 import { useState, useEffect } from "react";
 import { Coins, Hash, TrendingDown, TrendingUp, Wallet, AlertCircle, Percent, ArrowDown, ArrowUpRight, CheckCircle2, Briefcase, Target, Calculator } from "lucide-react";
+import { collection, query, onSnapshot } from "firebase/firestore";
+import { db } from "../firebase";
+import { useAuth } from "../context/AuthContext";
 import StockInput from "./StockInput";
-import SliderInput from "./SliderInput";
 import ResultContainer from "./ResultContainer";
 import { calculateInvestAmount, calculateTargetAverage, formatCurrency, formatQuantity } from "../utils/calculations";
 import { CalculatorInputs, SandboxStock } from "../types";
@@ -17,15 +19,42 @@ interface CalculatorTabProps {
 }
 
 export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabProps) {
+  const { user } = useAuth();
   const [activeField, setActiveField] = useState<"invest" | "target">("invest");
   const [futureSellingPrice, setFutureSellingPrice] = useState("");
   const [selectedSandboxOption, setSelectedSandboxOption] = useState("");
+  const [sandboxStocks, setSandboxStocks] = useState<SandboxStock[]>([]);
+  const [isNameTouched, setIsNameTouched] = useState(false);
+  
   const investCalc = calculateInvestAmount(inputs);
   const targetCalc = calculateTargetAverage(inputs);
   const isInvest = activeField === "invest";
   
   const result = isInvest ? investCalc.result : targetCalc.result;
   const errors = isInvest ? investCalc.errors : targetCalc.errors;
+
+  // Real-time listener for current user's sandbox stocks to use as presets
+  useEffect(() => {
+    if (!user) return;
+
+    const q = query(collection(db, "users", user.uid, "sandboxStocks"));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const stocksList: SandboxStock[] = [];
+      snapshot.forEach((doc) => {
+        const data = doc.data();
+        stocksList.push({
+          id: doc.id,
+          name: data.name || "",
+          ticker: data.ticker || "",
+          currentQuantity: data.currentQuantity || "",
+          currentAveragePrice: data.currentAveragePrice || "",
+        });
+      });
+      setSandboxStocks(stocksList);
+    });
+
+    return () => unsubscribe();
+  }, [user]);
 
   // Mutual syncing logic
   useEffect(() => {
@@ -59,18 +88,49 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
     activeField,
   ]);
 
-  // Load active Sandbox-crafted stocks
-  const [sandboxStocks] = useState<SandboxStock[]>(() => {
-    const saved = localStorage.getItem("sandbox_stocks");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        return [];
-      }
+  // Clear exit projections and quick loader key when inputs are cleared
+  useEffect(() => {
+    if (!inputs.currentQuantity && !inputs.currentAveragePrice) {
+      setFutureSellingPrice("");
+      setSelectedSandboxOption("");
     }
-    return [];
-  });
+  }, [inputs.currentQuantity, inputs.currentAveragePrice]);
+
+  // Debounce-fetch/retrieve company name for manually entered ticker in Calculator Tab
+  useEffect(() => {
+    if (!inputs.ticker || !inputs.ticker.trim()) return;
+    const ticker = inputs.ticker.toUpperCase().trim();
+    
+    // Check if we already have it in sandboxStocks
+    const existing = sandboxStocks.find(s => s.ticker.toUpperCase() === ticker);
+    if (existing) {
+      if (existing.name && inputs.name !== existing.name) {
+        onInputChange("name", existing.name);
+      }
+      return;
+    }
+
+    const timeoutId = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/live-price?ticker=${encodeURIComponent(ticker)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data) {
+            if (data.name && (!inputs.name || !isNameTouched)) {
+              onInputChange("name", data.name);
+            }
+            if (data.price && !inputs.currentAveragePrice) {
+              onInputChange("currentAveragePrice", data.price.toString());
+            }
+          }
+        }
+      } catch (err) {
+        // Ignore
+      }
+    }, 800);
+
+    return () => clearTimeout(timeoutId);
+  }, [inputs.ticker]);
 
   // Derive extra details
   const p_c = parseFloat(inputs.currentAveragePrice) || 0;
@@ -224,12 +284,11 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
       if (!item || !item.ticker) return;
 
       try {
-        const response = await fetch(`/api/live-price?symbol=${encodeURIComponent(item.ticker)}`);
+        const response = await fetch(`/api/live-price?ticker=${encodeURIComponent(item.ticker)}`);
         if (response.ok) {
           const data = await response.json();
-          const targetPrice = data.livePrice || data.price;
-          if (targetPrice) {
-            onInputChange("newBuyingPrice", targetPrice.toString());
+          if (data.price) {
+            onInputChange("newBuyingPrice", data.price.toString());
           }
         }
       } catch (err) {
@@ -260,9 +319,6 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
             <Calculator size={16} className="text-emerald-500" />
             Alpha Ledger
           </h2>
-          <p className="text-[11px] text-zinc-500 dark:text-zinc-400 font-semibold leading-relaxed">
-            Enter your holdings, then dynamically input either your total investment budget or your target average price.
-          </p>
         </div>
 
         {/* Sandbox Quick Loader */}
@@ -270,7 +326,7 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
           <div className="bg-indigo-500/[0.03] dark:bg-indigo-950/20 border border-indigo-500/15 dark:border-indigo-500/10 rounded-2xl p-4 flex flex-col gap-2 -mt-2">
             <label className="text-[10px] font-black uppercase tracking-widest text-indigo-650 dark:text-indigo-400 flex items-center gap-1.5">
               <Briefcase size={12} className="text-indigo-500" />
-              Feed Stock from Sandbox Portfolio
+              Load Sandbox Portfolio
             </label>
             <div className="relative">
               <select
@@ -280,35 +336,36 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
                   setSelectedSandboxOption(selectedId);
                   const item = sandboxStocks.find(s => s.id === selectedId);
                   if (item) {
-                    onInputChange("currentQuantity", item.currentQuantity);
-                    onInputChange("currentAveragePrice", item.currentAveragePrice);
-                    onInputChange("amountToInvest", item.amountToInvest);
-                    if (item.futureSellingPrice) {
-                      setFutureSellingPrice(item.futureSellingPrice);
-                    }
-                    
-                    try {
-                      // Pre-fill local first to avoid lag, then fetch
-                      onInputChange("newBuyingPrice", item.newBuyingPrice);
-                      const response = await fetch(`/api/live-price?symbol=${encodeURIComponent(item.ticker)}`);
-                      if (response.ok) {
-                        const data = await response.json();
-                        const targetPrice = data && (data.livePrice || data.price);
-                        if (targetPrice) {
-                          onInputChange("newBuyingPrice", targetPrice.toString());
-                        }
-                      }
-                    } catch (err) {
-                      // Keep local on error
-                    }
+                     onInputChange("currentQuantity", item.currentQuantity);
+                     onInputChange("currentAveragePrice", item.currentAveragePrice);
+                     onInputChange("amountToInvest", item.amountToInvest);
+                     if (item.ticker) onInputChange("ticker", item.ticker);
+                     if (item.name) onInputChange("name", item.name);
+                     if (item.futureSellingPrice) {
+                       setFutureSellingPrice(item.futureSellingPrice);
+                     }
+                     
+                     try {
+                       // Pre-fill local first to avoid lag, then fetch
+                       onInputChange("newBuyingPrice", item.newBuyingPrice);
+                       const response = await fetch(`/api/live-price?ticker=${encodeURIComponent(item.ticker)}`);
+                       if (response.ok) {
+                         const data = await response.json();
+                         if (data && data.price) {
+                           onInputChange("newBuyingPrice", data.price.toString());
+                         }
+                       }
+                     } catch (err) {
+                       // Keep local on error
+                     }
                   }
                 }}
                 className="w-full text-xs font-bold px-3 py-2.5 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl outline-none text-zinc-800 dark:text-zinc-200 focus:border-indigo-500 transition-colors cursor-pointer appearance-none"
               >
-                <option value="" disabled>-- Choose a Safe Sandbox Backup --</option>
+                <option value="" disabled>-- Select Stock --</option>
                 {sandboxStocks.map((stock) => (
                   <option key={stock.id} value={stock.id}>
-                    {stock.ticker} - {stock.name || "Unnamed Stock"} (₹{stock.currentAveragePrice})
+                    {stock.ticker} - {stock.name || "Unnamed"} (₹{stock.currentAveragePrice})
                   </option>
                 ))}
               </select>
@@ -316,48 +373,73 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
                 ▼
               </div>
             </div>
-            <span className="text-[9px] text-zinc-450 dark:text-zinc-500 font-semibold leading-tight">
-              Selecting automatically loads holdings quantity, prices, budget &exit goals!
-            </span>
           </div>
         )}
+
+        {/* Ticker & Name Fields */}
+        <div className="grid grid-cols-2 gap-3">
+          <StockInput
+            id="ticker-code-val"
+            label="Ticker"
+            placeholder="e.g. SBIN"
+            value={inputs.ticker || ""}
+            onChange={(val) => {
+              onInputChange("ticker", val.toUpperCase());
+              if (val.length < 2) setIsNameTouched(false);
+              const match = sandboxStocks.find(s => s.ticker.toUpperCase() === val.toUpperCase().trim());
+              if (match && match.name) {
+                onInputChange("name", match.name);
+              }
+            }}
+            icon={Hash}
+            type="text"
+          />
+
+          <StockInput
+            id="company-name-val"
+            label="Company Name"
+            placeholder="e.g. State Bank of India"
+            value={inputs.name || ""}
+            onChange={(val) => {
+              setIsNameTouched(true);
+              onInputChange("name", val);
+            }}
+            icon={Briefcase}
+            type="text"
+          />
+        </div>
 
         {/* Inputs */}
         <StockInput
           id="currentQuantity-val"
-          label="Current Holdings Quantity"
+          label="Current Quantity"
           placeholder="e.g. 100"
           value={inputs.currentQuantity}
           onChange={(val) => onInputChange("currentQuantity", val)}
           icon={Hash}
           suffix="shares"
-          tooltip="Total stock shares currently owned"
         />
 
         <StockInput
           id="currentAveragePrice-val"
-          label="Current Average Price"
+          label="Average Price"
           placeholder="e.g. 350"
           value={inputs.currentAveragePrice}
           onChange={(val) => onInputChange("currentAveragePrice", val)}
           icon={Coins}
           prefix="₹"
-          tooltip="Average cost-basis price of your current shares"
         />
 
         {/* Buying price with interactive dip shortcuts */}
         <div className="flex flex-col gap-2">
-          <SliderInput
+          <StockInput
             id="newBuyingPrice"
-            label="New Buying Price"
+            label="Purchase Price"
+            placeholder="e.g. 320"
             value={inputs.newBuyingPrice}
             onChange={(val) => onInputChange("newBuyingPrice", val)}
-            min={minBuyingPrice}
-            max={maxBuyingPrice}
-            step={stepBuyingPrice}
             icon={Coins}
             prefix="₹"
-            tooltip="The price at which you will purchase additional shares"
           />
 
           {p_c > 0 && (
@@ -384,24 +466,20 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
           <div className="absolute top-0 right-0 p-16 bg-gradient-to-bl from-indigo-500/5 dark:from-indigo-500/10 to-transparent pointer-events-none" />
 
           <div className="flex items-center justify-between z-10 relative">
-             <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500 flex items-center gap-1.5"><Wallet size={12}/> Unified Mutual Calculation</span>
-             <span className="text-[9px] font-bold text-zinc-400 bg-white dark:bg-zinc-950 px-2.5 py-0.5 rounded-full border border-zinc-200 dark:border-zinc-800 shadow-sm flex items-center gap-1"><Coins size={10} className="text-zinc-500" /> Auto-Syncs</span>
+             <span className="text-[10px] font-black uppercase tracking-widest text-indigo-500 flex items-center gap-1.5"><Wallet size={12}/> Calculation targets</span>
           </div>
           
           {/* Invest Amount Section */}
           <div className="flex flex-col gap-2 relative z-10">
-            <SliderInput
+            <StockInput
               id="amountToInvest"
               label="Investment Budget"
+              placeholder="e.g. 50000"
               value={inputs.amountToInvest}
               onChange={(val) => { setActiveField("invest"); onInputChange("amountToInvest", val); }}
               onFocus={() => setActiveField("invest")}
-              min={minBudget}
-              max={maxBudget}
-              step={stepBudget}
               icon={Wallet}
               prefix="₹"
-              tooltip="Total capital amount seeking to buy new shares"
             />
             <div className="flex flex-wrap items-center gap-1.5 select-none -mt-1 ml-1 transform opacity-80 hover:opacity-100 transition-opacity">
               <span className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500">Quick Add:</span>
@@ -420,7 +498,7 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
           <div className="flex items-center justify-center my-1 relative z-20">
              <div className="h-px bg-zinc-200 dark:bg-zinc-800 w-full absolute top-1/2 -translate-y-1/2 -z-10" />
              <div className="bg-white dark:bg-zinc-900 border border-zinc-200/80 dark:border-zinc-800 px-3 py-1 rounded-full text-[10px] font-black tracking-widest text-zinc-400 dark:text-zinc-500 uppercase shadow-[0_4px_12px_rgba(0,0,0,0.05)] flex items-center justify-center -gap-1">
-               OR calculates
+               OR
              </div>
           </div>
 
@@ -428,27 +506,26 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
           <div className="flex flex-col gap-2 relative z-10">
             <StockInput
               id="targetAveragePrice-val"
-              label="Desired Target Average"
+              label="Target Average Price"
               placeholder="e.g. 310"
               value={inputs.targetAveragePrice}
               onChange={(val) => { setActiveField("target"); onInputChange("targetAveragePrice", val); }}
               onFocus={() => setActiveField("target")}
               icon={Target}
               prefix="₹"
-              tooltip="Your desired cost average after buying more shares"
             />
             {p_c > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 select-none mt-0 ml-1 transform opacity-80 hover:opacity-100 transition-opacity">
                 <span className="text-[10px] font-bold text-zinc-400 dark:text-zinc-500 flex items-center gap-0.5">
-                  <Percent size={10} className="text-teal-500" /> Target presets:
+                  <Percent size={10} className="text-teal-500" /> Presets:
                 </span>
                 {[2, 5, 8, 12].map((percent) => (
                   <button
                     key={percent}
                     onClick={() => { setActiveField("target"); handleTargetPresetSelect(percent); }}
-                    className="px-2 py-1 text-[10px] font-extrabold rounded-lg bg-white dark:bg-zinc-950 text-zinc-600 dark:text-zinc-400 hover:bg-teal-500/11 hover:text-teal-600 dark:hover:bg-teal-500/15 dark:hover:text-teal-400 transition-colors border border-zinc-200/60 dark:border-zinc-800 shadow-xs cursor-pointer"
+                    className="px-2 py-1 text-[10px] font-extrabold rounded-lg bg-white dark:bg-zinc-950 text-zinc-650 dark:text-zinc-400 hover:bg-teal-500/11 hover:text-teal-600 dark:hover:bg-teal-500/15 dark:hover:text-teal-400 transition-colors border border-zinc-200/60 dark:border-zinc-800 shadow-xs cursor-pointer"
                   >
-                    -{percent}% Target
+                    -{percent}%
                   </button>
                 ))}
               </div>
@@ -458,17 +535,14 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
 
         {/* Expected Future Selling Exit Price for real-time Profit and Loss computations */}
         <div className="flex flex-col gap-2 pt-2 border-t border-zinc-150/60 dark:border-zinc-800">
-          <SliderInput
+          <StockInput
             id="futureSellingPrice"
-            label="Expected Future Selling Price (Optional)"
+            label="Target Exit Price"
             value={futureSellingPrice}
             onChange={(val) => setFutureSellingPrice(val)}
-            min={p_c > 0 ? Math.max(1, Math.floor(p_c * 0.5)) : 10}
-            max={p_c > 0 ? Math.ceil(p_c * 2.5) : 10000}
-            step={p_c > 0 ? Math.max(0.5, Math.ceil(p_c / 100)) : 1}
             icon={TrendingUp}
             prefix="₹"
-            tooltip="Inputs selling price to project complete position ROI outcomes"
+            placeholder="e.g. 450"
           />
         </div>
       </div>
@@ -506,7 +580,7 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
               leftoverCash={isInvest ? (result as any).remainingCashWhole : 0}
             />
 
-            {parseFloat(futureSellingPrice) > 0 && (
+            {parseFloat(futureSellingPrice) > 0 && parseFloat(inputs.currentQuantity) > 0 && parseFloat(inputs.currentAveragePrice) > 0 && (
               <div className="bg-gradient-to-br from-indigo-500/[0.04] to-indigo-500/[0.01] dark:from-indigo-950/20 dark:to-indigo-950/[0.02] border border-indigo-500/20 dark:border-indigo-550/15 rounded-3xl p-6 shadow-xs flex flex-col gap-4">
                 <div className="flex items-center justify-between border-b border-zinc-150/50 dark:border-zinc-850 pb-3">
                   <div className="flex items-center gap-2">
@@ -520,9 +594,19 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
                   </span>
                 </div>
 
-                {/* Mathematical projections based on whole shares */}
                 {(() => {
                   const p_fs = parseFloat(futureSellingPrice) || 0;
+                  const qty_c = parseFloat(inputs.currentQuantity) || 0;
+                  const avg_c = parseFloat(inputs.currentAveragePrice) || 0;
+
+                  // Current Position Metrics
+                  const currentSpent = qty_c * avg_c;
+                  const currentValueAtExit = qty_c * p_fs;
+                  const currentNetProfit = currentValueAtExit - currentSpent;
+                  const currentROI = currentSpent > 0 ? (currentNetProfit / currentSpent) * 100 : 0;
+                  const isCurrentProfit = currentNetProfit >= 0;
+
+                  // Projected Position Metrics
                   const totalShares = isInvest ? (result as any).totalQuantityWhole : (result as any).finalTotalQuantityWhole;
                   const totalSpent = isInvest ? (result as any).totalInvestmentValueWhole : ((p_c * parseFloat(inputs.currentQuantity)) + (result as any).requiredInvestmentAmountWhole); 
                   const netBasis = isInvest ? (result as any).newAveragePriceWhole : (result as any).finalAveragePriceWhole;
@@ -533,40 +617,53 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
                   const isProfit = futureNetProfit >= 0;
 
                   return (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {/* Metric 1: Break-even target price and difference */}
-                      <div className="bg-white dark:bg-zinc-950/40 p-4 rounded-2xl border border-zinc-200/50 dark:border-zinc-850 flex flex-col gap-1">
-                        <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-450 dark:text-zinc-500">
-                          Complete Break-Even Avg
-                        </span>
-                        <span className="font-mono text-lg font-extrabold text-zinc-800 dark:text-zinc-200">
-                          {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(netBasis)}
-                        </span>
-                        <div className="text-[10px] text-zinc-450 dark:text-zinc-500 font-semibold mt-1">
-                          {p_fs >= netBasis ? (
-                            <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-0.5">
-                              <CheckCircle2 size={11} className="shrink-0" /> Price is above break-even (+{(p_fs - netBasis).toFixed(1)} INR)
+                    <div className="flex flex-col gap-5">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-zinc-450 dark:text-zinc-500">Position Performance Comparison</span>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        {/* Current Position (No Average) */}
+                        <div className="bg-white dark:bg-zinc-950/20 p-4 rounded-2xl border border-zinc-200/60 dark:border-zinc-850 flex flex-col gap-3">
+                          <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-805/40 pb-1.5">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Current Position</span>
+                            <span className="text-[9px] font-bold text-zinc-450 dark:text-zinc-500">Fixed</span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-400 dark:text-zinc-500">Break-Even Price</span>
+                            <span className="font-mono text-sm font-extrabold text-zinc-700 dark:text-zinc-300">
+                              {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(avg_c)}
                             </span>
-                          ) : (
-                            <span className="text-amber-600 dark:text-amber-400 font-semibold">
-                              Requires +{((netBasis - p_fs) / p_fs * 100).toFixed(1)}% gain from exit price to break-even
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-bold uppercase tracking-widest text-zinc-400 dark:text-zinc-500">Exit Profit/Loss</span>
+                            <span className={`font-mono text-base font-black ${isCurrentProfit ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
+                              {isCurrentProfit ? "+" : ""}{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(currentNetProfit)}
                             </span>
-                          )}
+                            <span className={`text-[9.5px] font-bold ${isCurrentProfit ? "text-emerald-500" : "text-amber-500"}`}>
+                              ROI: {currentROI.toFixed(2)}%
+                            </span>
+                          </div>
                         </div>
-                      </div>
 
-                      {/* Metric 2: Estimated Exit Position Profit/Loss */}
-                      <div className={`p-4 rounded-2xl border flex flex-col gap-1 justify-between ${isProfit ? "bg-emerald-500/[0.02] border-emerald-500/25 dark:border-emerald-500/10" : "bg-amber-500/[0.02] border-amber-500/25 dark:border-amber-500/10"}`}>
-                        <div>
-                          <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-450 dark:text-zinc-500">
-                            Projected Exit Net Profit
-                          </span>
-                          <p className={`font-mono text-lg font-black ${isProfit ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
-                            {isProfit ? "+" : ""}{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(futureNetProfit)}
-                          </p>
-                        </div>
-                        <div className="text-[10px] font-mono font-bold mt-1 text-zinc-450">
-                          Return Rate (ROI): <span className={isProfit ? "text-emerald-600" : "text-amber-600"}>{futureROI.toFixed(2)}%</span>
+                        {/* Projected Position (After Average) */}
+                        <div className="bg-indigo-500/[0.01] dark:bg-indigo-500/[0.03] p-4 rounded-2xl border border-indigo-500/25 dark:border-indigo-500/10 flex flex-col gap-3">
+                          <div className="flex items-center justify-between border-b border-indigo-100 dark:border-indigo-950 pb-1.5">
+                            <span className="text-[10px] font-black uppercase tracking-wider text-indigo-500">Averaged Position</span>
+                            <span className="text-[9px] font-bold bg-indigo-500/10 text-indigo-505 px-2 py-0.5 rounded-md">New Average</span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">Adjusted Break-Even</span>
+                            <span className="font-mono text-sm font-extrabold text-zinc-700 dark:text-zinc-300">
+                              {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(netBasis)}
+                            </span>
+                          </div>
+                          <div className="flex flex-col gap-0.5">
+                            <span className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">Exit Profit/Loss</span>
+                            <span className={`font-mono text-base font-black ${isProfit ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
+                              {isProfit ? "+" : ""}{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(futureNetProfit)}
+                            </span>
+                            <span className={`text-[9.5px] font-bold ${isProfit ? "text-emerald-500" : "text-amber-500"}`}>
+                              ROI: {futureROI.toFixed(2)}%
+                            </span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -575,16 +672,90 @@ export default function CalculatorTab({ inputs, onInputChange }: CalculatorTabPr
               </div>
             )}
           </div>
+        ) : (parseFloat(futureSellingPrice) > 0 && parseFloat(inputs.currentQuantity) > 0 && parseFloat(inputs.currentAveragePrice) > 0) ? (
+          /* Independent Tracker rendering because only holding metrics + exit projection are filled */
+          <div className="flex flex-col gap-6">
+            <div className="bg-zinc-50/50 dark:bg-zinc-900/10 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-3xl p-6 text-center">
+              <h3 className="text-xs font-bold uppercase tracking-widest text-zinc-500 dark:text-zinc-400">Averages Awaiting Inputs</h3>
+              <p className="text-[11px] text-zinc-455 dark:text-zinc-500 mt-1 max-w-sm mx-auto leading-relaxed font-semibold">
+                Enter Purchase Price and Budget or Desired Target Average to compute metrics.
+              </p>
+            </div>
+
+            <div className="bg-gradient-to-br from-indigo-500/[0.04] to-indigo-500/[0.01] dark:from-indigo-950/20 dark:to-indigo-950/[0.02] border border-indigo-500/20 dark:border-indigo-550/15 rounded-3xl p-6 shadow-xs flex flex-col gap-4">
+              <div className="flex items-center justify-between border-b border-zinc-150/50 dark:border-zinc-850 pb-3">
+                <div className="flex items-center gap-2">
+                  <TrendingUp size={16} className="text-indigo-500" />
+                  <h4 className="text-xs font-black uppercase tracking-widest text-zinc-950 dark:text-zinc-100">
+                    Exit Profit & Break-Even Tracker
+                  </h4>
+                </div>
+                <span className="px-2 py-0.5 text-[9px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-full animate-pulse">
+                  Independent Live Simulation
+                </span>
+              </div>
+
+              {(() => {
+                const p_fs = parseFloat(futureSellingPrice) || 0;
+                const qty_c = parseFloat(inputs.currentQuantity) || 0;
+                const avg_c = parseFloat(inputs.currentAveragePrice) || 0;
+
+                const currentSpent = qty_c * avg_c;
+                const currentValueAtExit = qty_c * p_fs;
+                const currentNetProfit = currentValueAtExit - currentSpent;
+                const currentROI = currentSpent > 0 ? (currentNetProfit / currentSpent) * 100 : 0;
+                const isCurrentProfit = currentNetProfit >= 0;
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-white dark:bg-zinc-950/40 p-4 rounded-2xl border border-zinc-200/50 dark:border-zinc-850 flex flex-col gap-1">
+                      <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-450 dark:text-zinc-500">
+                        Current Break-Even Cost
+                      </span>
+                      <span className="font-mono text-lg font-extrabold text-zinc-800 dark:text-zinc-200">
+                        {new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(avg_c)}
+                      </span>
+                      <div className="text-[10px] text-zinc-450 dark:text-zinc-500 font-semibold mt-1">
+                        {p_fs >= avg_c ? (
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold flex items-center gap-0.5">
+                            <CheckCircle2 size={11} className="shrink-0" /> Price is above cost (+{(p_fs - avg_c).toFixed(1)} INR)
+                          </span>
+                        ) : (
+                          <span className="text-amber-600 dark:text-amber-400 font-semibold">
+                            Requires +{((avg_c - p_fs) / p_fs * 100).toFixed(1)}% gain to break-even from exit
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className={`p-4 rounded-2xl border flex flex-col gap-1 justify-between ${isCurrentProfit ? "bg-emerald-500/[0.02] border-emerald-500/25 dark:border-emerald-500/10" : "bg-amber-500/[0.02] border-amber-500/25 dark:border-amber-500/10"}`}>
+                      <div>
+                        <span className="text-[10px] font-bold uppercase tracking-widest text-zinc-450 dark:text-zinc-500">
+                          Current Exit Position Profit/Loss
+                        </span>
+                        <p className={`font-mono text-lg font-black ${isCurrentProfit ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}`}>
+                          {isCurrentProfit ? "+" : ""}{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(currentNetProfit)}
+                        </p>
+                      </div>
+                      <div className="text-[10px] font-mono font-bold mt-1 text-zinc-450">
+                        Current Position ROI: <span className={isCurrentProfit ? "text-emerald-600" : "text-amber-600"}>{currentROI.toFixed(2)}%</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </div>
         ) : (
           <div className="bg-zinc-150/20 dark:bg-zinc-900/10 border border-dashed border-zinc-200 dark:border-zinc-800 rounded-3xl p-8 flex flex-col gap-3 h-full min-h-[350px] justify-center items-center text-center">
             <div className="text-zinc-300 dark:text-zinc-700">
               <Coins size={44} strokeWidth={1} className="transition-transform duration-500 hover:rotate-12" />
             </div>
             <h3 className="text-xs font-bold uppercase tracking-widest text-zinc-500 dark:text-zinc-400">
-              Awaiting Financial Inputs
+              Awaiting Inputs
             </h3>
             <p className="text-xs text-zinc-400 dark:text-zinc-500 max-w-xs leading-relaxed font-semibold">
-              Enter your current holding quantities and desired investment values to instantly estimate cost-basis trajectories.
+              Enter holding quantities and purchase values to calculate cost trajectories.
             </p>
           </div>
         )}

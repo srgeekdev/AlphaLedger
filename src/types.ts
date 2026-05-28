@@ -9,6 +9,8 @@ export interface CalculatorInputs {
   newBuyingPrice: string;
   amountToInvest: string;
   targetAveragePrice: string;
+  ticker?: string;
+  name?: string;
 }
 
 export interface InvestAmountResult {
@@ -50,5 +52,6 @@ export interface SandboxStock {
   ticker: string;
   currentQuantity: string;
   currentAveragePrice: string;
+  createdAt?: any;
 }
 
